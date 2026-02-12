@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Anthropic API Log Viewer</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        header {
+            background: #16213e;
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid #0f3460;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        header h1 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            color: #e94560;
+        }
+        
+        .controls {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+        
+        .controls input, .controls select {
+            background: #1a1a2e;
+            border: 1px solid #0f3460;
+            color: #eee;
+            padding: 0.5rem 0.75rem;
+            border-radius: 4px;
+            font-size: 0.875rem;
+        }
+        
+        .controls input:focus, .controls select:focus {
+            outline: none;
+            border-color: #e94560;
+        }
+        
+        .controls button {
+            background: #e94560;
+            color: white;
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.875rem;
+        }
+        
+        .controls button:hover {
+            background: #ff6b6b;
+        }
+        
+        .main-container {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+        
+        .table-container {
+            flex: 1;
+            overflow: auto;
+            border-right: 1px solid #0f3460;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.875rem;
+        }
+        
+        th {
+            background: #16213e;
+            padding: 0.75rem 1rem;
+            text-align: left;
+            font-weight: 600;
+            position: sticky;
+            top: 0;
+            cursor: pointer;
+            user-select: none;
+            border-bottom: 2px solid #0f3460;
+        }
+        
+        th:hover {
+            background: #1f2b4a;
+        }
+        
+        th.sorted-asc::after {
+            content: " ▲";
+            font-size: 0.7rem;
+        }
+        
+        th.sorted-desc::after {
+            content: " ▼";
+            font-size: 0.7rem;
+        }
+        
+        td {
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid #0f3460;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 200px;
+        }
+        
+        tr:hover {
+            background: #16213e;
+        }
+        
+        tr.selected {
+            background: #0f3460 !important;
+        }
+        
+        tr {
+            cursor: pointer;
+        }
+        
+        .resizer {
+            width: 6px;
+            background: #0f3460;
+            cursor: col-resize;
+            display: none;
+            flex-shrink: 0;
+        }
+        
+        .resizer:hover, .resizer.dragging {
+            background: #e94560;
+        }
+        
+        .resizer.open {
+            display: block;
+        }
+        
+        .detail-panel {
+            width: 50%;
+            min-width: 300px;
+            max-width: 90%;
+            background: #16213e;
+            overflow: auto;
+            display: none;
+            flex-shrink: 0;
+        }
+        
+        .detail-panel.open {
+            display: block;
+        }
+        
+        body.resizing {
+            cursor: col-resize;
+            user-select: none;
+        }
+        
+        body.resizing * {
+            cursor: col-resize !important;
+        }
+        
+        .detail-header {
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid #0f3460;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            position: sticky;
+            top: 0;
+            background: #16213e;
+            z-index: 10;
+        }
+        
+        .detail-header h2 {
+            font-size: 1rem;
+            font-weight: 600;
+        }
+        
+        .close-btn {
+            background: none;
+            border: none;
+            color: #888;
+            font-size: 1.5rem;
+            cursor: pointer;
+            padding: 0.25rem 0.5rem;
+        }
+        
+        .close-btn:hover {
+            color: #e94560;
+        }
+        
+        .detail-content {
+            padding: 1rem 1.5rem;
+        }
+        
+        .collapsible {
+            margin-bottom: 0.5rem;
+        }
+        
+        .collapsible-header {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem;
+            background: #1a1a2e;
+            border-radius: 4px;
+            cursor: pointer;
+            user-select: none;
+        }
+        
+        .collapsible-header:hover {
+            background: #232342;
+        }
+        
+        .collapsible-toggle {
+            color: #e94560;
+            font-size: 0.75rem;
+            width: 1rem;
+            text-align: center;
+        }
+        
+        .collapsible-title {
+            font-weight: 600;
+            color: #e94560;
+            flex: 1;
+        }
+        
+        .collapsible-count {
+            color: #888;
+            font-size: 0.75rem;
+        }
+        
+        .collapse-all-btns {
+            display: flex;
+            gap: 0.5rem;
+            margin-left: auto;
+        }
+        
+        .collapse-all-btn {
+            padding: 0.15rem 0.4rem;
+            font-size: 0.65rem;
+            background: #232342;
+            border: 1px solid #0f3460;
+            color: #888;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        
+        .collapse-all-btn:hover {
+            background: #2a2a4a;
+            color: #e94560;
+            border-color: #e94560;
+        }
+        
+        .collapsible-content {
+            padding: 0.5rem 0 0.5rem 1.5rem;
+            display: none;
+        }
+        
+        .collapsible.open > .collapsible-content {
+            display: block;
+        }
+        
+        .message {
+            margin-bottom: 1rem;
+            border-left: 3px solid #0f3460;
+            padding-left: 1rem;
+        }
+        
+        .message-role {
+            font-weight: 600;
+            margin-bottom: 0.25rem;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+        }
+        
+        .message-role.system { color: #ffd93d; }
+        .message-role.user { color: #6bcb77; }
+        .message-role.assistant { color: #4d96ff; }
+        .message-role.tool { color: #ff6b6b; }
+        
+        .message-content {
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            font-size: 0.8rem;
+            white-space: pre-wrap;
+            word-break: break-word;
+            color: #ccc;
+            background: #1a1a2e;
+            padding: 0.75rem;
+            border-radius: 4px;
+            max-height: 300px;
+            overflow: auto;
+            position: relative;
+        }
+        
+        .message-content.expanded {
+            max-height: none;
+        }
+        
+        .expand-btn {
+            display: block;
+            width: 100%;
+            padding: 0.25rem;
+            margin-top: 0.25rem;
+            background: #232342;
+            border: 1px solid #0f3460;
+            color: #888;
+            font-size: 0.7rem;
+            cursor: pointer;
+            border-radius: 3px;
+            text-align: center;
+        }
+        
+        .expand-btn:hover {
+            background: #2a2a4a;
+            color: #e94560;
+        }
+        
+        .item-collapsible {
+            margin-bottom: 0.5rem;
+            border: 1px solid #0f3460;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+        
+        .item-header {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 0.75rem;
+            background: #1a1a2e;
+            cursor: pointer;
+            user-select: none;
+        }
+        
+        .item-header:hover {
+            background: #232342;
+        }
+        
+        .item-toggle {
+            color: #e94560;
+            font-size: 0.7rem;
+            width: 1rem;
+            flex-shrink: 0;
+        }
+        
+        .item-title {
+            font-weight: 600;
+            font-size: 0.8rem;
+            flex: 1;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        
+        .item-title.system { color: #ffd93d; }
+        .item-title.user { color: #6bcb77; }
+        .item-title.assistant { color: #4d96ff; }
+        .item-title.tool { color: #ff6b6b; }
+        
+        .item-preview {
+            color: #666;
+            font-size: 0.75rem;
+            max-width: 200px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        
+        .item-content {
+            display: none;
+            padding: 0.5rem 0.75rem;
+            background: #16213e;
+        }
+        
+        .item-collapsible.open > .item-content {
+            display: block;
+        }
+        
+        .tool-block {
+            margin: 0.5rem 0;
+            padding: 0.5rem;
+            background: #1a1a2e;
+            border-radius: 4px;
+            border-left: 3px solid #ff6b6b;
+        }
+        
+        .tool-name {
+            color: #ff6b6b;
+            font-weight: 600;
+            font-size: 0.8rem;
+        }
+        
+        .tool-content {
+            font-family: monospace;
+            font-size: 0.75rem;
+            white-space: pre-wrap;
+            color: #aaa;
+            margin-top: 0.5rem;
+            max-height: 200px;
+            overflow: auto;
+        }
+        
+        .tool-content.expanded {
+            max-height: none;
+        }
+        
+        .json-view {
+            font-family: monospace;
+            font-size: 0.75rem;
+            white-space: pre-wrap;
+            word-break: break-word;
+            color: #aaa;
+            background: #1a1a2e;
+            padding: 0.75rem;
+            border-radius: 4px;
+            max-height: 400px;
+            overflow: auto;
+        }
+        
+        .json-view.expanded {
+            max-height: none;
+        }
+        
+        .stats {
+            display: flex;
+            gap: 2rem;
+            padding: 1rem 1.5rem;
+            background: #1a1a2e;
+            border-bottom: 1px solid #0f3460;
+            font-size: 0.8rem;
+        }
+        
+        .stat-item {
+            display: flex;
+            gap: 0.5rem;
+        }
+        
+        .stat-label {
+            color: #888;
+        }
+        
+        .stat-value {
+            font-weight: 600;
+        }
+        
+        .empty-state {
+            text-align: center;
+            padding: 3rem;
+            color: #888;
+        }
+        
+        .model-badge {
+            display: inline-block;
+            padding: 0.2rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            background: #0f3460;
+        }
+        
+        .model-badge.opus { background: #7c3aed; }
+        .model-badge.sonnet { background: #2563eb; }
+        .model-badge.haiku { background: #059669; }
+        
+        .cache-badge {
+            display: inline-block;
+            padding: 0.1rem 0.4rem;
+            border-radius: 3px;
+            font-size: 0.65rem;
+            background: #854d0e;
+            color: #fef08a;
+            margin-left: 0.5rem;
+            font-weight: normal;
+            text-transform: lowercase;
+        }
+        
+        .checkbox-col {
+            width: 40px;
+            text-align: center;
+        }
+        
+        .checkbox-col input {
+            cursor: pointer;
+        }
+        
+        .row-checkbox {
+            cursor: pointer;
+        }
+        
+        .selection-controls {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin-left: 1rem;
+            padding-left: 1rem;
+            border-left: 1px solid #0f3460;
+        }
+        
+        #selection-count {
+            font-size: 0.85rem;
+            color: #888;
+        }
+        
+        .delete-btn {
+            background: #dc2626;
+            color: white;
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.875rem;
+        }
+        
+        .delete-btn:hover {
+            background: #ef4444;
+        }
+        
+        .file-col code {
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            font-size: 0.75rem;
+            color: #888;
+            background: #1a1a2e;
+            padding: 0.2rem 0.4rem;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Anthropic API Log Viewer</h1>
+        <div class="controls">
+            <input type="text" id="search" placeholder="Search...">
+            <select id="model-filter">
+                <option value="">All Models</option>
+            </select>
+            <button onclick="refreshLogs()">Refresh</button>
+            <span class="selection-controls" id="selection-controls" style="display: none;">
+                <span id="selection-count">0 selected</span>
+                <button class="delete-btn" onclick="deleteSelected()">Delete</button>
+            </span>
+        </div>
+    </header>
+    
+    <div class="main-container">
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th class="checkbox-col"><input type="checkbox" id="select-all" onchange="toggleSelectAll()"></th>
+                        <th data-sort="id">File</th>
+                        <th data-sort="timestamp">Time</th>
+                        <th data-sort="model">Model</th>
+                        <th data-sort="input_tokens">Input</th>
+                        <th data-sort="output_tokens">Output</th>
+                    </tr>
+                </thead>
+                <tbody id="log-table">
+                </tbody>
+            </table>
+            <div id="empty-state" class="empty-state" style="display: none;">
+                No logs found. Make some API requests through the proxy.
+            </div>
+        </div>
+        
+        <div class="resizer" id="resizer"></div>
+        
+        <div class="detail-panel" id="detail-panel">
+            <div class="detail-header">
+                <h2>Request Details</h2>
+                <button class="close-btn" onclick="closeDetail()">&times;</button>
+            </div>
+            <div class="stats" id="detail-stats"></div>
+            <div class="detail-content" id="detail-content"></div>
+        </div>
+    </div>
+
+    <script>
+        let logs = [];
+        let sortColumn = 'timestamp';
+        let sortDirection = 'desc';
+        let selectedId = null;
+        let selectedIds = new Set();
+        
+        async function fetchLogs() {
+            try {
+                const response = await fetch('/api/logs');
+                logs = await response.json();
+                // Remove any selected IDs that no longer exist
+                const existingIds = new Set(logs.map(l => l.id));
+                selectedIds = new Set([...selectedIds].filter(id => existingIds.has(id)));
+                updateModelFilter();
+                renderTable();
+                updateSelectionUI();
+            } catch (error) {
+                console.error('Error fetching logs:', error);
+            }
+        }
+        
+        function updateModelFilter() {
+            const models = [...new Set(logs.map(l => l.model).filter(Boolean))].sort();
+            const select = document.getElementById('model-filter');
+            const currentValue = select.value;
+            
+            select.innerHTML = '<option value="">All Models</option>';
+            models.forEach(model => {
+                const option = document.createElement('option');
+                option.value = model;
+                // Shorten display name but keep full value for filtering
+                let displayName = model;
+                if (model.includes('/')) {
+                    displayName = model.split('/').pop();
+                }
+                option.textContent = displayName;
+                select.appendChild(option);
+            });
+            
+            select.value = currentValue;
+        }
+        
+        function getFilteredLogs() {
+            const search = document.getElementById('search').value.toLowerCase();
+            const modelFilter = document.getElementById('model-filter').value;
+            
+            return logs.filter(log => {
+                if (modelFilter && log.model !== modelFilter) return false;
+                if (search) {
+                    const searchStr = JSON.stringify(log).toLowerCase();
+                    if (!searchStr.includes(search)) return false;
+                }
+                return true;
+            });
+        }
+        
+        function sortLogs(logsToSort) {
+            return [...logsToSort].sort((a, b) => {
+                let aVal = a[sortColumn];
+                let bVal = b[sortColumn];
+                
+                if (aVal === null || aVal === undefined) aVal = '';
+                if (bVal === null || bVal === undefined) bVal = '';
+                
+                if (typeof aVal === 'number' && typeof bVal === 'number') {
+                    return sortDirection === 'asc' ? aVal - bVal : bVal - aVal;
+                }
+                
+                aVal = String(aVal);
+                bVal = String(bVal);
+                
+                return sortDirection === 'asc' 
+                    ? aVal.localeCompare(bVal)
+                    : bVal.localeCompare(aVal);
+            });
+        }
+        
+        function renderTable() {
+            const tbody = document.getElementById('log-table');
+            const emptyState = document.getElementById('empty-state');
+            const filtered = sortLogs(getFilteredLogs());
+            
+            if (filtered.length === 0) {
+                tbody.innerHTML = '';
+                emptyState.style.display = 'block';
+                return;
+            }
+            
+            emptyState.style.display = 'none';
+            
+            tbody.innerHTML = filtered.map(log => {
+                const modelClass = getModelClass(log.model);
+                const time = formatTime(log.timestamp);
+                const rowSelected = log.id === selectedId ? 'selected' : '';
+                const isChecked = selectedIds.has(log.id) ? 'checked' : '';
+                
+                return `
+                    <tr class="${rowSelected}" onclick="selectLog('${log.id}')">
+                        <td class="checkbox-col" onclick="event.stopPropagation()">
+                            <input type="checkbox" class="row-checkbox" data-id="${log.id}" ${isChecked} onchange="toggleRowSelection('${log.id}')">
+                        </td>
+                        <td class="file-col"><code>${log.id}</code></td>
+                        <td>${time}</td>
+                        <td><span class="model-badge ${modelClass}">${log.model || 'unknown'}</span></td>
+                        <td>${formatNumber(log.input_tokens)}</td>
+                        <td>${formatNumber(log.output_tokens)}</td>
+                    </tr>
+                `;
+            }).join('');
+            
+            // Update sort indicators
+            document.querySelectorAll('th').forEach(th => {
+                th.classList.remove('sorted-asc', 'sorted-desc');
+                if (th.dataset.sort === sortColumn) {
+                    th.classList.add(sortDirection === 'asc' ? 'sorted-asc' : 'sorted-desc');
+                }
+            });
+            
+            // Update select-all checkbox state
+            updateSelectAllCheckbox();
+        }
+        
+        function getModelClass(model) {
+            if (!model) return '';
+            if (model.includes('opus')) return 'opus';
+            if (model.includes('sonnet')) return 'sonnet';
+            if (model.includes('haiku')) return 'haiku';
+            return '';
+        }
+        
+        function formatTime(timestamp) {
+            if (!timestamp) return '-';
+            try {
+                const date = new Date(timestamp);
+                return date.toLocaleTimeString();
+            } catch {
+                return timestamp;
+            }
+        }
+        
+        function formatNumber(num) {
+            if (num === null || num === undefined) return '-';
+            return num.toLocaleString();
+        }
+        
+        function selectLog(id) {
+            selectedId = id;
+            renderTable();
+            
+            const log = logs.find(l => l.id === id);
+            if (log) {
+                showDetail(log);
+            }
+        }
+        
+        function showDetail(log) {
+            const panel = document.getElementById('detail-panel');
+            const stats = document.getElementById('detail-stats');
+            const content = document.getElementById('detail-content');
+            
+            panel.classList.add('open');
+            document.getElementById('resizer').classList.add('open');
+            
+            // Stats
+            stats.innerHTML = `
+                <div class="stat-item">
+                    <span class="stat-label">Time:</span>
+                    <span class="stat-value">${log.timestamp || '-'}</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">Model:</span>
+                    <span class="stat-value">${log.model || '-'}</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">Tokens:</span>
+                    <span class="stat-value">${formatNumber(log.input_tokens)} in / ${formatNumber(log.output_tokens)} out</span>
+                </div>
+            `;
+            
+            // Content
+            let html = '';
+            
+            // Request section
+            if (log.request) {
+                html += renderCollapsible('Request', () => {
+                    let reqHtml = '';
+                    
+                    // System prompt
+                    if (log.request.system) {
+                        const isArray = Array.isArray(log.request.system);
+                        reqHtml += renderCollapsible('System', () => {
+                            return renderSystemPrompt(log.request.system);
+                        }, true, isArray && log.request.system.length > 1);
+                    }
+                    
+                    // Messages
+                    if (log.request.messages && log.request.messages.length > 0) {
+                        reqHtml += renderCollapsible(`Messages (${log.request.messages.length})`, () => {
+                            return log.request.messages.map((msg, i) => renderMessage(msg, i)).join('');
+                        }, true, true);
+                    }
+                    
+                    // Tools
+                    if (log.request.tools && log.request.tools.length > 0) {
+                        reqHtml += renderCollapsible(`Tools (${log.request.tools.length})`, () => {
+                            return log.request.tools.map((tool, i) => renderTool(tool, i)).join('');
+                        }, false, true);
+                    }
+                    
+                    // Other fields
+                    const otherFields = Object.keys(log.request).filter(k => 
+                        !['system', 'messages', 'tools', 'model', 'max_tokens', 'stream'].includes(k)
+                    );
+                    if (otherFields.length > 0) {
+                        reqHtml += renderCollapsible('Other Parameters', () => {
+                            const other = {};
+                            otherFields.forEach(k => other[k] = log.request[k]);
+                            return `<div class="json-view">${escapeHtml(JSON.stringify(other, null, 2))}</div>`;
+                        }, false);
+                    }
+                    
+                    return reqHtml;
+                }, true);
+            }
+            
+            // Response section
+            if (log.response) {
+                html += renderCollapsible('Response', () => {
+                    let respHtml = '';
+                    
+                    // Content blocks
+                    if (log.response.content && log.response.content.length > 0) {
+                        respHtml += renderCollapsible(`Content (${log.response.content.length} blocks)`, () => {
+                            return log.response.content.map((block, i) => {
+                                if (block.type === 'text') {
+                                    const preview = block.text.substring(0, 60).replace(/\n/g, ' ');
+                                    return renderItemCollapsible('assistant', `Text [${i + 1}]`, preview, block.text);
+                                } else if (block.type === 'tool_use') {
+                                    const inputJson = JSON.stringify(block.input, null, 2);
+                                    const preview = block.name;
+                                    const needsExpand = inputJson.length > 500;
+                                    return `
+                                        <div class="item-collapsible">
+                                            <div class="item-header">
+                                                <span class="item-toggle">▶</span>
+                                                <span class="item-title tool">Tool Use: ${block.name}</span>
+                                                <span class="item-preview">${block.id || ''}</span>
+                                            </div>
+                                            <div class="item-content">
+                                                <div class="tool-content">${escapeHtml(inputJson)}</div>
+                                                ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+                                            </div>
+                                        </div>
+                                    `;
+                                }
+                                return `<div class="json-view">${escapeHtml(JSON.stringify(block, null, 2))}</div>`;
+                            }).join('');
+                        }, true, log.response.content.length > 1);
+                    }
+                    
+                    // Usage
+                    if (log.response.usage) {
+                        respHtml += renderCollapsible('Usage', () => {
+                            return `<div class="json-view">${escapeHtml(JSON.stringify(log.response.usage, null, 2))}</div>`;
+                        }, false);
+                    }
+                    
+                    return respHtml;
+                }, true);
+            }
+            
+            content.innerHTML = html;
+            
+            // Add click handlers for collapsibles
+            content.querySelectorAll('.collapsible-header').forEach(header => {
+                header.addEventListener('click', () => {
+                    const collapsible = header.parentElement;
+                    collapsible.classList.toggle('open');
+                    const toggle = header.querySelector('.collapsible-toggle');
+                    toggle.textContent = collapsible.classList.contains('open') ? '▼' : '▶';
+                });
+            });
+            
+            // Add click handlers for item collapsibles
+            content.querySelectorAll('.item-header').forEach(header => {
+                header.addEventListener('click', () => {
+                    const item = header.parentElement;
+                    item.classList.toggle('open');
+                    const toggle = header.querySelector('.item-toggle');
+                    toggle.textContent = item.classList.contains('open') ? '▼' : '▶';
+                });
+            });
+            
+            // Add click handlers for expand buttons
+            content.querySelectorAll('.expand-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const target = btn.previousElementSibling;
+                    if (target) {
+                        target.classList.toggle('expanded');
+                        btn.textContent = target.classList.contains('expanded') ? 'Collapse' : 'Expand';
+                    }
+                });
+            });
+            
+            // Add click handlers for expand all / collapse all buttons
+            content.querySelectorAll('.expand-all-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const collapsibleContent = btn.closest('.collapsible').querySelector('.collapsible-content');
+                    collapsibleContent.querySelectorAll('.item-collapsible').forEach(item => {
+                        item.classList.add('open');
+                        const toggle = item.querySelector('.item-toggle');
+                        if (toggle) toggle.textContent = '▼';
+                    });
+                });
+            });
+            
+            content.querySelectorAll('.collapse-all-btn-action').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const collapsibleContent = btn.closest('.collapsible').querySelector('.collapsible-content');
+                    collapsibleContent.querySelectorAll('.item-collapsible').forEach(item => {
+                        item.classList.remove('open');
+                        const toggle = item.querySelector('.item-toggle');
+                        if (toggle) toggle.textContent = '▶';
+                    });
+                });
+            });
+        }
+        
+        function renderCollapsible(title, contentFn, defaultOpen = false, hasChildren = false) {
+            const openClass = defaultOpen ? 'open' : '';
+            const toggle = defaultOpen ? '▼' : '▶';
+            const childButtons = hasChildren ? `
+                <div class="collapse-all-btns">
+                    <button class="collapse-all-btn expand-all-btn">Expand All</button>
+                    <button class="collapse-all-btn collapse-all-btn-action">Collapse All</button>
+                </div>
+            ` : '';
+            return `
+                <div class="collapsible ${openClass}">
+                    <div class="collapsible-header">
+                        <span class="collapsible-toggle">${toggle}</span>
+                        <span class="collapsible-title">${title}</span>
+                        ${childButtons}
+                    </div>
+                    <div class="collapsible-content">
+                        ${contentFn()}
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderSystemPrompt(system) {
+            // Handle string
+            if (typeof system === 'string') {
+                const preview = system.substring(0, 80).replace(/\n/g, ' ');
+                return renderItemCollapsible('system', 'System', preview, system);
+            }
+            
+            // Handle array of content blocks
+            if (Array.isArray(system)) {
+                return system.map((block, i) => {
+                    if (typeof block === 'string') {
+                        const preview = block.substring(0, 80).replace(/\n/g, ' ');
+                        return renderItemCollapsible('system', `System [${i + 1}]`, preview, block);
+                    } else if (block.type === 'text') {
+                        const cacheInfo = block.cache_control ? ` (${block.cache_control.type})` : '';
+                        const preview = block.text.substring(0, 80).replace(/\n/g, ' ');
+                        return renderItemCollapsible('system', `System [${i + 1}]${cacheInfo}`, preview, block.text);
+                    }
+                    return `<div class="json-view">${escapeHtml(JSON.stringify(block, null, 2))}</div>`;
+                }).join('');
+            }
+            
+            // Fallback for other types
+            return `<div class="json-view">${escapeHtml(JSON.stringify(system, null, 2))}</div>`;
+        }
+        
+        function renderItemCollapsible(roleClass, title, preview, content, defaultOpen = false) {
+            const openClass = defaultOpen ? 'open' : '';
+            const toggle = defaultOpen ? '▼' : '▶';
+            const contentHtml = typeof content === 'string' 
+                ? escapeHtml(content)
+                : escapeHtml(JSON.stringify(content, null, 2));
+            const needsExpand = contentHtml.length > 1000 || contentHtml.split('\n').length > 20;
+            
+            return `
+                <div class="item-collapsible ${openClass}">
+                    <div class="item-header">
+                        <span class="item-toggle">${toggle}</span>
+                        <span class="item-title ${roleClass}">${title}</span>
+                        <span class="item-preview">${escapeHtml(preview)}...</span>
+                    </div>
+                    <div class="item-content">
+                        <div class="message-content">${contentHtml}</div>
+                        ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderMessage(msg, index) {
+            const role = msg.role || 'unknown';
+            let preview = '';
+            let contentHtml = '';
+            
+            if (typeof msg.content === 'string') {
+                preview = msg.content.substring(0, 60).replace(/\n/g, ' ');
+                contentHtml = renderExpandableContent(msg.content);
+            } else if (Array.isArray(msg.content)) {
+                // Get preview from first text block
+                const firstText = msg.content.find(b => b.type === 'text');
+                preview = firstText ? firstText.text.substring(0, 60).replace(/\n/g, ' ') : `[${msg.content.length} blocks]`;
+                
+                contentHtml = msg.content.map(block => {
+                    if (block.type === 'text') {
+                        return renderExpandableContent(block.text);
+                    } else if (block.type === 'tool_use') {
+                        const toolInput = JSON.stringify(block.input, null, 2);
+                        return `
+                            <div class="tool-block">
+                                <div class="tool-name">Tool Use: ${block.name}</div>
+                                <div class="tool-content">${escapeHtml(toolInput)}</div>
+                                ${toolInput.length > 500 ? '<button class="expand-btn">Expand</button>' : ''}
+                            </div>
+                        `;
+                    } else if (block.type === 'tool_result') {
+                        const resultContent = typeof block.content === 'string' 
+                            ? block.content 
+                            : JSON.stringify(block.content, null, 2);
+                        return `
+                            <div class="tool-block">
+                                <div class="tool-name">Tool Result (${block.tool_use_id})</div>
+                                <div class="tool-content">${escapeHtml(resultContent)}</div>
+                                ${resultContent.length > 500 ? '<button class="expand-btn">Expand</button>' : ''}
+                            </div>
+                        `;
+                    } else if (block.type === 'image') {
+                        return `<div class="message-content">[Image]</div>`;
+                    }
+                    return `<div class="json-view">${escapeHtml(JSON.stringify(block, null, 2))}</div>`;
+                }).join('');
+            } else {
+                const jsonStr = JSON.stringify(msg.content, null, 2);
+                preview = jsonStr.substring(0, 60);
+                contentHtml = `<div class="json-view">${escapeHtml(jsonStr)}</div>`;
+            }
+            
+            const title = `${role} [${index + 1}]`;
+            
+            return `
+                <div class="item-collapsible">
+                    <div class="item-header">
+                        <span class="item-toggle">▶</span>
+                        <span class="item-title ${role}">${title}</span>
+                        <span class="item-preview">${escapeHtml(preview)}...</span>
+                    </div>
+                    <div class="item-content">
+                        ${contentHtml}
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderExpandableContent(text) {
+            const escaped = escapeHtml(text);
+            const needsExpand = escaped.length > 1000 || escaped.split('\n').length > 20;
+            return `
+                <div class="message-content">${escaped}</div>
+                ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+            `;
+        }
+        
+        function renderTool(tool, index) {
+            const preview = tool.description ? tool.description.substring(0, 60).replace(/\n/g, ' ') : '';
+            const schemaJson = tool.input_schema ? JSON.stringify(tool.input_schema, null, 2) : '';
+            const needsExpand = schemaJson.length > 500;
+            
+            return `
+                <div class="item-collapsible">
+                    <div class="item-header">
+                        <span class="item-toggle">▶</span>
+                        <span class="item-title tool">${tool.name}</span>
+                        <span class="item-preview">${escapeHtml(preview)}...</span>
+                    </div>
+                    <div class="item-content">
+                        ${tool.description ? `<div class="message-content">${escapeHtml(tool.description)}</div>` : ''}
+                        ${schemaJson ? `
+                            <div style="margin-top: 0.5rem; font-size: 0.75rem; color: #888;">Input Schema:</div>
+                            <div class="json-view">${escapeHtml(schemaJson)}</div>
+                            ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        }
+        
+        function escapeHtml(text) {
+            if (!text) return '';
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+        
+        function closeDetail() {
+            document.getElementById('detail-panel').classList.remove('open');
+            document.getElementById('resizer').classList.remove('open');
+            selectedId = null;
+            renderTable();
+        }
+        
+        function refreshLogs() {
+            fetchLogs();
+        }
+        
+        // Selection functions
+        function toggleRowSelection(id) {
+            if (selectedIds.has(id)) {
+                selectedIds.delete(id);
+            } else {
+                selectedIds.add(id);
+            }
+            updateSelectionUI();
+            updateSelectAllCheckbox();
+        }
+        
+        function toggleSelectAll() {
+            const selectAllCheckbox = document.getElementById('select-all');
+            const filtered = getFilteredLogs();
+            
+            if (selectAllCheckbox.checked) {
+                // Select all FILTERED logs only
+                filtered.forEach(log => selectedIds.add(log.id));
+            } else {
+                // Deselect all FILTERED logs only
+                filtered.forEach(log => selectedIds.delete(log.id));
+            }
+            
+            renderTable();
+            updateSelectionUI();
+        }
+        
+        function updateSelectAllCheckbox() {
+            const selectAllCheckbox = document.getElementById('select-all');
+            const filtered = getFilteredLogs();
+            
+            if (filtered.length === 0) {
+                selectAllCheckbox.checked = false;
+                selectAllCheckbox.indeterminate = false;
+                return;
+            }
+            
+            const selectedInFilter = filtered.filter(log => selectedIds.has(log.id)).length;
+            
+            if (selectedInFilter === 0) {
+                selectAllCheckbox.checked = false;
+                selectAllCheckbox.indeterminate = false;
+            } else if (selectedInFilter === filtered.length) {
+                selectAllCheckbox.checked = true;
+                selectAllCheckbox.indeterminate = false;
+            } else {
+                selectAllCheckbox.checked = false;
+                selectAllCheckbox.indeterminate = true;
+            }
+        }
+        
+        function updateSelectionUI() {
+            const controls = document.getElementById('selection-controls');
+            const countSpan = document.getElementById('selection-count');
+            
+            if (selectedIds.size > 0) {
+                controls.style.display = 'flex';
+                countSpan.textContent = `${selectedIds.size} selected`;
+            } else {
+                controls.style.display = 'none';
+            }
+        }
+        
+        async function deleteSelected() {
+            if (selectedIds.size === 0) return;
+            
+            const count = selectedIds.size;
+            if (!confirm(`Delete ${count} log${count > 1 ? 's' : ''}? This cannot be undone.`)) {
+                return;
+            }
+            
+            try {
+                const response = await fetch('/api/logs/delete', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ids: [...selectedIds]})
+                });
+                
+                if (response.ok) {
+                    const result = await response.json();
+                    console.log(`Deleted ${result.deleted} logs`);
+                    selectedIds.clear();
+                    closeDetail();
+                    fetchLogs();
+                } else {
+                    const error = await response.json();
+                    alert(`Error deleting logs: ${error.error}`);
+                }
+            } catch (error) {
+                console.error('Error deleting logs:', error);
+                alert('Error deleting logs');
+            }
+        }
+        
+        // Event listeners
+        document.querySelectorAll('th[data-sort]').forEach(th => {
+            th.addEventListener('click', () => {
+                const column = th.dataset.sort;
+                if (sortColumn === column) {
+                    sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+                } else {
+                    sortColumn = column;
+                    sortDirection = 'desc';
+                }
+                renderTable();
+            });
+        });
+        
+        document.getElementById('search').addEventListener('input', renderTable);
+        document.getElementById('model-filter').addEventListener('change', renderTable);
+        
+        // Auto-refresh every 5 seconds
+        setInterval(fetchLogs, 5000);
+        
+        // Resizer functionality
+        const resizer = document.getElementById('resizer');
+        const detailPanel = document.getElementById('detail-panel');
+        let isResizing = false;
+        
+        resizer.addEventListener('mousedown', (e) => {
+            isResizing = true;
+            document.body.classList.add('resizing');
+            resizer.classList.add('dragging');
+            e.preventDefault();
+        });
+        
+        document.addEventListener('mousemove', (e) => {
+            if (!isResizing) return;
+            
+            const containerWidth = document.querySelector('.main-container').offsetWidth;
+            const newWidth = containerWidth - e.clientX;
+            
+            // Constrain width
+            const minWidth = 300;
+            const maxWidth = containerWidth * 0.9;
+            
+            if (newWidth >= minWidth && newWidth <= maxWidth) {
+                detailPanel.style.width = newWidth + 'px';
+            }
+        });
+        
+        document.addEventListener('mouseup', () => {
+            if (isResizing) {
+                isResizing = false;
+                document.body.classList.remove('resizing');
+                resizer.classList.remove('dragging');
+            }
+        });
+        
+        // Initial load
+        fetchLogs();
+    </script>
+</body>
+</html>

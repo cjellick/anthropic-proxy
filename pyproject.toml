@@ -1,0 +1,9 @@
+[project]
+name = "anthropic-proxy"
+version = "0.1.0"
+description = "Simple proxy for inspecting Anthropic API requests and responses"
+requires-python = ">=3.8"
+dependencies = [
+    "flask>=3.0.0",
+    "requests>=2.31.0",
+]
