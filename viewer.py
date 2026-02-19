@@ -44,6 +44,7 @@ def parse_log_files():
         entry = {
             "id": req_id,
             "timestamp": None,
+            "provider": "anthropic",
             "model": None,
             "input_tokens": None,
             "output_tokens": None,
@@ -58,6 +59,7 @@ def parse_log_files():
                     data = json.load(f)
                     entry["request"] = data
                     entry["model"] = data.get("model", "unknown")
+                    entry["provider"] = data.get("_provider", "anthropic")
                     # Convert timestamp from ID
                     try:
                         ts = int(req_id) / 1000
@@ -74,8 +76,14 @@ def parse_log_files():
                     data = json.load(f)
                     entry["response"] = data
                     usage = data.get("usage", {})
-                    entry["input_tokens"] = usage.get("input_tokens")
-                    entry["output_tokens"] = usage.get("output_tokens")
+                    entry["input_tokens"] = (
+                        usage.get("input_tokens")
+                        or usage.get("prompt_tokens")
+                    )
+                    entry["output_tokens"] = (
+                        usage.get("output_tokens")
+                        or usage.get("completion_tokens")
+                    )
             except Exception as e:
                 entry["response"] = {"error": str(e)}
 

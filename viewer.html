@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Anthropic API Log Viewer</title>
+    <title>API Log Viewer</title>
     <style>
         * {
             box-sizing: border-box;
@@ -475,6 +475,22 @@
         .model-badge.opus { background: #7c3aed; }
         .model-badge.sonnet { background: #2563eb; }
         .model-badge.haiku { background: #059669; }
+        .model-badge.gpt-4o { background: #10a37f; }
+        .model-badge.gpt-4 { background: #0d8c6d; }
+        .model-badge.gpt-3 { background: #1a7f64; }
+        .model-badge.o1 { background: #0d8c6d; }
+        .model-badge.o3 { background: #0d8c6d; }
+
+        .provider-badge {
+            display: inline-block;
+            padding: 0.15rem 0.4rem;
+            border-radius: 3px;
+            font-size: 0.65rem;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+        .provider-badge.anthropic { background: #7c3aed33; color: #a78bfa; border: 1px solid #7c3aed55; }
+        .provider-badge.openai { background: #10a37f33; color: #6ee7b7; border: 1px solid #10a37f55; }
         
         .cache-badge {
             display: inline-block;
@@ -541,9 +557,14 @@
 </head>
 <body>
     <header>
-        <h1>Anthropic API Log Viewer</h1>
+        <h1>API Log Viewer</h1>
         <div class="controls">
             <input type="text" id="search" placeholder="Search...">
+            <select id="provider-filter">
+                <option value="">All Providers</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="openai">OpenAI</option>
+            </select>
             <select id="model-filter">
                 <option value="">All Models</option>
             </select>
@@ -562,6 +583,7 @@
                     <tr>
                         <th class="checkbox-col"><input type="checkbox" id="select-all" onchange="toggleSelectAll()"></th>
                         <th data-sort="id">File</th>
+                        <th data-sort="provider">Provider</th>
                         <th data-sort="timestamp">Time</th>
                         <th data-sort="model">Model</th>
                         <th data-sort="input_tokens">Input</th>
@@ -634,8 +656,10 @@
         function getFilteredLogs() {
             const search = document.getElementById('search').value.toLowerCase();
             const modelFilter = document.getElementById('model-filter').value;
-            
+            const providerFilter = document.getElementById('provider-filter').value;
+
             return logs.filter(log => {
+                if (providerFilter && (log.provider || 'anthropic') !== providerFilter) return false;
                 if (modelFilter && log.model !== modelFilter) return false;
                 if (search) {
                     const searchStr = JSON.stringify(log).toLowerCase();
@@ -685,12 +709,14 @@
                 const rowSelected = log.id === selectedId ? 'selected' : '';
                 const isChecked = selectedIds.has(log.id) ? 'checked' : '';
                 
+                const provider = log.provider || 'anthropic';
                 return `
                     <tr class="${rowSelected}" onclick="selectLog('${log.id}')">
                         <td class="checkbox-col" onclick="event.stopPropagation()">
                             <input type="checkbox" class="row-checkbox" data-id="${log.id}" ${isChecked} onchange="toggleRowSelection('${log.id}')">
                         </td>
                         <td class="file-col"><code>${log.id}</code></td>
+                        <td><span class="provider-badge ${provider}">${provider}</span></td>
                         <td>${time}</td>
                         <td><span class="model-badge ${modelClass}">${log.model || 'unknown'}</span></td>
                         <td>${formatNumber(log.input_tokens)}</td>
@@ -716,6 +742,11 @@
             if (model.includes('opus')) return 'opus';
             if (model.includes('sonnet')) return 'sonnet';
             if (model.includes('haiku')) return 'haiku';
+            if (model.includes('gpt-4o')) return 'gpt-4o';
+            if (model.includes('gpt-4')) return 'gpt-4';
+            if (model.includes('gpt-3')) return 'gpt-3';
+            if (model.startsWith('o1')) return 'o1';
+            if (model.startsWith('o3')) return 'o3';
             return '';
         }
         
@@ -748,12 +779,17 @@
             const panel = document.getElementById('detail-panel');
             const stats = document.getElementById('detail-stats');
             const content = document.getElementById('detail-content');
-            
+            const provider = log.provider || 'anthropic';
+
             panel.classList.add('open');
             document.getElementById('resizer').classList.add('open');
-            
+
             // Stats
             stats.innerHTML = `
+                <div class="stat-item">
+                    <span class="stat-label">Provider:</span>
+                    <span class="stat-value"><span class="provider-badge ${provider}">${provider}</span></span>
+                </div>
                 <div class="stat-item">
                     <span class="stat-label">Time:</span>
                     <span class="stat-value">${log.timestamp || '-'}</span>
@@ -767,101 +803,425 @@
                     <span class="stat-value">${formatNumber(log.input_tokens)} in / ${formatNumber(log.output_tokens)} out</span>
                 </div>
             `;
-            
-            // Content
+
+            // Content — dispatch by provider
             let html = '';
-            
-            // Request section
-            if (log.request) {
-                html += renderCollapsible('Request', () => {
-                    let reqHtml = '';
-                    
-                    // System prompt
-                    if (log.request.system) {
-                        const isArray = Array.isArray(log.request.system);
-                        reqHtml += renderCollapsible('System', () => {
-                            return renderSystemPrompt(log.request.system);
-                        }, true, isArray && log.request.system.length > 1);
+            if (provider === 'openai') {
+                if (log.request) html += renderOpenAIRequest(log);
+                if (log.response) html += renderOpenAIResponse(log);
+            } else {
+                if (log.request) html += renderAnthropicRequest(log);
+                if (log.response) html += renderAnthropicResponse(log);
+            }
+
+            content.innerHTML = html;
+            attachDetailHandlers(content);
+        }
+
+        // ---------------------------------------------------------------
+        // Anthropic detail renderers (extracted from old showDetail)
+        // ---------------------------------------------------------------
+
+        function renderAnthropicRequest(log) {
+            return renderCollapsible('Request', () => {
+                let reqHtml = '';
+
+                // System prompt
+                if (log.request.system) {
+                    const isArray = Array.isArray(log.request.system);
+                    reqHtml += renderCollapsible('System', () => {
+                        return renderSystemPrompt(log.request.system);
+                    }, true, isArray && log.request.system.length > 1);
+                }
+
+                // Messages
+                if (log.request.messages && log.request.messages.length > 0) {
+                    reqHtml += renderCollapsible(`Messages (${log.request.messages.length})`, () => {
+                        return log.request.messages.map((msg, i) => renderMessage(msg, i)).join('');
+                    }, true, true);
+                }
+
+                // Tools
+                if (log.request.tools && log.request.tools.length > 0) {
+                    reqHtml += renderCollapsible(`Tools (${log.request.tools.length})`, () => {
+                        return log.request.tools.map((tool, i) => renderTool(tool, i)).join('');
+                    }, false, true);
+                }
+
+                // Other fields
+                const otherFields = Object.keys(log.request).filter(k =>
+                    !['system', 'messages', 'tools', 'model', 'max_tokens', 'stream', '_provider'].includes(k)
+                );
+                if (otherFields.length > 0) {
+                    reqHtml += renderCollapsible('Other Parameters', () => {
+                        const other = {};
+                        otherFields.forEach(k => other[k] = log.request[k]);
+                        return `<div class="json-view">${escapeHtml(JSON.stringify(other, null, 2))}</div>`;
+                    }, false);
+                }
+
+                return reqHtml;
+            }, true);
+        }
+
+        function renderAnthropicResponse(log) {
+            return renderCollapsible('Response', () => {
+                let respHtml = '';
+
+                // Content blocks
+                if (log.response.content && log.response.content.length > 0) {
+                    respHtml += renderCollapsible(`Content (${log.response.content.length} blocks)`, () => {
+                        return log.response.content.map((block, i) => {
+                            if (block.type === 'text') {
+                                const preview = block.text.substring(0, 60).replace(/\n/g, ' ');
+                                return renderItemCollapsible('assistant', `Text [${i + 1}]`, preview, block.text);
+                            } else if (block.type === 'tool_use') {
+                                const inputJson = JSON.stringify(block.input, null, 2);
+                                const needsExpand = inputJson.length > 500;
+                                return `
+                                    <div class="item-collapsible">
+                                        <div class="item-header">
+                                            <span class="item-toggle">▶</span>
+                                            <span class="item-title tool">Tool Use: ${block.name}</span>
+                                            <span class="item-preview">${block.id || ''}</span>
+                                        </div>
+                                        <div class="item-content">
+                                            <div class="tool-content">${escapeHtml(inputJson)}</div>
+                                            ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+                                        </div>
+                                    </div>
+                                `;
+                            }
+                            return `<div class="json-view">${escapeHtml(JSON.stringify(block, null, 2))}</div>`;
+                        }).join('');
+                    }, true, log.response.content.length > 1);
+                }
+
+                // Usage
+                if (log.response.usage) {
+                    respHtml += renderCollapsible('Usage', () => {
+                        return `<div class="json-view">${escapeHtml(JSON.stringify(log.response.usage, null, 2))}</div>`;
+                    }, false);
+                }
+
+                return respHtml;
+            }, true);
+        }
+
+        // ---------------------------------------------------------------
+        // OpenAI detail renderers
+        // ---------------------------------------------------------------
+
+        function renderOpenAIRequest(log) {
+            const req = log.request;
+            const isResponses = Array.isArray(req.input) || typeof req.input === 'string';
+
+            return renderCollapsible('Request', () => {
+                let reqHtml = '';
+
+                if (isResponses) {
+                    // Responses API
+                    if (req.instructions) {
+                        reqHtml += renderCollapsible('Instructions', () => {
+                            return renderItemCollapsible('system', 'Instructions',
+                                req.instructions.substring(0, 80).replace(/\n/g, ' '),
+                                req.instructions);
+                        }, true);
                     }
-                    
-                    // Messages
-                    if (log.request.messages && log.request.messages.length > 0) {
-                        reqHtml += renderCollapsible(`Messages (${log.request.messages.length})`, () => {
-                            return log.request.messages.map((msg, i) => renderMessage(msg, i)).join('');
+                    if (typeof req.input === 'string') {
+                        reqHtml += renderCollapsible('Input', () => {
+                            return renderExpandableContent(req.input);
+                        }, true);
+                    } else if (Array.isArray(req.input) && req.input.length > 0) {
+                        reqHtml += renderCollapsible(`Input (${req.input.length})`, () => {
+                            return req.input.map((item, i) => renderOpenAIResponsesInputItem(item, i)).join('');
                         }, true, true);
                     }
-                    
-                    // Tools
-                    if (log.request.tools && log.request.tools.length > 0) {
-                        reqHtml += renderCollapsible(`Tools (${log.request.tools.length})`, () => {
-                            return log.request.tools.map((tool, i) => renderTool(tool, i)).join('');
-                        }, false, true);
-                    }
-                    
-                    // Other fields
-                    const otherFields = Object.keys(log.request).filter(k => 
-                        !['system', 'messages', 'tools', 'model', 'max_tokens', 'stream'].includes(k)
-                    );
-                    if (otherFields.length > 0) {
-                        reqHtml += renderCollapsible('Other Parameters', () => {
-                            const other = {};
-                            otherFields.forEach(k => other[k] = log.request[k]);
-                            return `<div class="json-view">${escapeHtml(JSON.stringify(other, null, 2))}</div>`;
-                        }, false);
-                    }
-                    
-                    return reqHtml;
-                }, true);
-            }
-            
-            // Response section
-            if (log.response) {
-                html += renderCollapsible('Response', () => {
-                    let respHtml = '';
-                    
-                    // Content blocks
-                    if (log.response.content && log.response.content.length > 0) {
-                        respHtml += renderCollapsible(`Content (${log.response.content.length} blocks)`, () => {
-                            return log.response.content.map((block, i) => {
-                                if (block.type === 'text') {
-                                    const preview = block.text.substring(0, 60).replace(/\n/g, ' ');
-                                    return renderItemCollapsible('assistant', `Text [${i + 1}]`, preview, block.text);
-                                } else if (block.type === 'tool_use') {
-                                    const inputJson = JSON.stringify(block.input, null, 2);
-                                    const preview = block.name;
-                                    const needsExpand = inputJson.length > 500;
-                                    return `
-                                        <div class="item-collapsible">
-                                            <div class="item-header">
-                                                <span class="item-toggle">▶</span>
-                                                <span class="item-title tool">Tool Use: ${block.name}</span>
-                                                <span class="item-preview">${block.id || ''}</span>
-                                            </div>
-                                            <div class="item-content">
-                                                <div class="tool-content">${escapeHtml(inputJson)}</div>
-                                                ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
-                                            </div>
-                                        </div>
-                                    `;
-                                }
-                                return `<div class="json-view">${escapeHtml(JSON.stringify(block, null, 2))}</div>`;
+                } else {
+                    // Chat Completions
+                    // Separate system messages
+                    const sysMessages = (req.messages || []).filter(m => m.role === 'system' || m.role === 'developer');
+                    const otherMessages = (req.messages || []).filter(m => m.role !== 'system' && m.role !== 'developer');
+
+                    if (sysMessages.length > 0) {
+                        reqHtml += renderCollapsible('System', () => {
+                            return sysMessages.map((msg, i) => {
+                                const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
+                                const preview = content.substring(0, 80).replace(/\n/g, ' ');
+                                return renderItemCollapsible('system', `${msg.role} [${i + 1}]`, preview, content);
                             }).join('');
-                        }, true, log.response.content.length > 1);
+                        }, true, sysMessages.length > 1);
                     }
-                    
-                    // Usage
-                    if (log.response.usage) {
-                        respHtml += renderCollapsible('Usage', () => {
-                            return `<div class="json-view">${escapeHtml(JSON.stringify(log.response.usage, null, 2))}</div>`;
-                        }, false);
+
+                    if (otherMessages.length > 0) {
+                        reqHtml += renderCollapsible(`Messages (${otherMessages.length})`, () => {
+                            return otherMessages.map((msg, i) => renderOpenAIChatMessage(msg, i)).join('');
+                        }, true, true);
                     }
-                    
-                    return respHtml;
-                }, true);
+                }
+
+                // Tools (OpenAI format: {type:"function", function:{name, description, parameters}})
+                if (req.tools && req.tools.length > 0) {
+                    reqHtml += renderCollapsible(`Tools (${req.tools.length})`, () => {
+                        return req.tools.map((tool, i) => renderOpenAITool(tool, i)).join('');
+                    }, false, true);
+                }
+
+                // Other fields
+                const skipKeys = ['messages', 'input', 'instructions', 'tools', 'model',
+                                  'max_tokens', 'max_completion_tokens', 'max_output_tokens',
+                                  'stream', 'stream_options', '_provider'];
+                const otherFields = Object.keys(req).filter(k => !skipKeys.includes(k));
+                if (otherFields.length > 0) {
+                    reqHtml += renderCollapsible('Other Parameters', () => {
+                        const other = {};
+                        otherFields.forEach(k => other[k] = req[k]);
+                        return `<div class="json-view">${escapeHtml(JSON.stringify(other, null, 2))}</div>`;
+                    }, false);
+                }
+
+                return reqHtml;
+            }, true);
+        }
+
+        function renderOpenAIResponse(log) {
+            const resp = log.response;
+            const isResponses = resp.object === 'response' || Array.isArray(resp.output);
+
+            return renderCollapsible('Response', () => {
+                let respHtml = '';
+
+                if (isResponses) {
+                    // Responses API
+                    const output = resp.output || [];
+                    if (output.length > 0) {
+                        respHtml += renderCollapsible(`Output (${output.length} items)`, () => {
+                            return output.map((item, i) => renderOpenAIResponsesOutputItem(item, i)).join('');
+                        }, true, output.length > 1);
+                    }
+                } else {
+                    // Chat Completions
+                    const choices = resp.choices || [];
+                    if (choices.length > 0) {
+                        respHtml += renderCollapsible(`Choices (${choices.length})`, () => {
+                            return choices.map((choice, i) => {
+                                const msg = choice.message || {};
+                                let choiceHtml = '';
+
+                                // Text content
+                                if (msg.content) {
+                                    const preview = msg.content.substring(0, 60).replace(/\n/g, ' ');
+                                    choiceHtml += renderItemCollapsible('assistant', `Content`, preview, msg.content);
+                                }
+
+                                // Tool calls
+                                if (msg.tool_calls && msg.tool_calls.length > 0) {
+                                    for (const tc of msg.tool_calls) {
+                                        const fn = tc.function || {};
+                                        const argsJson = fn.arguments || '{}';
+                                        let prettyArgs;
+                                        try { prettyArgs = JSON.stringify(JSON.parse(argsJson), null, 2); }
+                                        catch { prettyArgs = argsJson; }
+                                        const needsExpand = prettyArgs.length > 500;
+                                        choiceHtml += `
+                                            <div class="item-collapsible">
+                                                <div class="item-header">
+                                                    <span class="item-toggle">▶</span>
+                                                    <span class="item-title tool">Tool Call: ${fn.name || '?'}</span>
+                                                    <span class="item-preview">${tc.id || ''}</span>
+                                                </div>
+                                                <div class="item-content">
+                                                    <div class="tool-content">${escapeHtml(prettyArgs)}</div>
+                                                    ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+                                                </div>
+                                            </div>
+                                        `;
+                                    }
+                                }
+
+                                // Finish reason
+                                if (choice.finish_reason) {
+                                    choiceHtml += `<div style="margin-top:0.25rem;font-size:0.75rem;color:#888;">Finish reason: ${choice.finish_reason}</div>`;
+                                }
+
+                                return choiceHtml;
+                            }).join('');
+                        }, true, choices.length > 1);
+                    }
+                }
+
+                // Usage
+                if (resp.usage) {
+                    respHtml += renderCollapsible('Usage', () => {
+                        return `<div class="json-view">${escapeHtml(JSON.stringify(resp.usage, null, 2))}</div>`;
+                    }, false);
+                }
+
+                return respHtml;
+            }, true);
+        }
+
+        function renderOpenAIChatMessage(msg, index) {
+            const role = msg.role || 'unknown';
+            let preview = '';
+            let contentHtml = '';
+
+            if (typeof msg.content === 'string' && msg.content) {
+                preview = msg.content.substring(0, 60).replace(/\n/g, ' ');
+                contentHtml = renderExpandableContent(msg.content);
+            } else if (Array.isArray(msg.content)) {
+                const firstText = msg.content.find(b => b.type === 'text');
+                preview = firstText ? firstText.text.substring(0, 60).replace(/\n/g, ' ') : `[${msg.content.length} parts]`;
+                contentHtml = msg.content.map(part => {
+                    if (part.type === 'text') return renderExpandableContent(part.text);
+                    if (part.type === 'image_url') return `<div class="message-content">[Image]</div>`;
+                    return `<div class="json-view">${escapeHtml(JSON.stringify(part, null, 2))}</div>`;
+                }).join('');
+            } else if (msg.content === null && msg.tool_calls) {
+                preview = `${msg.tool_calls.length} tool call(s)`;
+            } else if (msg.content) {
+                const jsonStr = JSON.stringify(msg.content, null, 2);
+                preview = jsonStr.substring(0, 60);
+                contentHtml = `<div class="json-view">${escapeHtml(jsonStr)}</div>`;
             }
-            
-            content.innerHTML = html;
-            
+
+            // Tool calls in assistant messages
+            if (msg.tool_calls) {
+                for (const tc of msg.tool_calls) {
+                    const fn = tc.function || {};
+                    const argsStr = fn.arguments || '{}';
+                    contentHtml += `
+                        <div class="tool-block">
+                            <div class="tool-name">Tool Call: ${fn.name || '?'}</div>
+                            <div class="tool-content">${escapeHtml(argsStr)}</div>
+                            ${argsStr.length > 500 ? '<button class="expand-btn">Expand</button>' : ''}
+                        </div>
+                    `;
+                }
+            }
+
+            // Tool role message
+            if (role === 'tool') {
+                const resultContent = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content, null, 2);
+                preview = resultContent.substring(0, 60).replace(/\n/g, ' ');
+                contentHtml = `
+                    <div class="tool-block">
+                        <div class="tool-name">Tool Result (${msg.tool_call_id || '?'})</div>
+                        <div class="tool-content">${escapeHtml(resultContent)}</div>
+                        ${resultContent.length > 500 ? '<button class="expand-btn">Expand</button>' : ''}
+                    </div>
+                `;
+            }
+
+            const title = `${role} [${index + 1}]`;
+            return `
+                <div class="item-collapsible">
+                    <div class="item-header">
+                        <span class="item-toggle">▶</span>
+                        <span class="item-title ${role}">${title}</span>
+                        <span class="item-preview">${escapeHtml(preview)}...</span>
+                    </div>
+                    <div class="item-content">
+                        ${contentHtml}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderOpenAIResponsesInputItem(item, index) {
+            const itemType = item.type || 'unknown';
+            if (itemType === 'message') {
+                const role = item.role || 'unknown';
+                let text = '';
+                if (typeof item.content === 'string') {
+                    text = item.content;
+                } else if (Array.isArray(item.content)) {
+                    text = item.content.map(p => {
+                        if (p.type === 'input_text' || p.type === 'text') return p.text || '';
+                        return `[${p.type || '?'}]`;
+                    }).join('\n');
+                }
+                const preview = text.substring(0, 60).replace(/\n/g, ' ');
+                return renderItemCollapsible(role, `${role} [${index + 1}]`, preview, text);
+            } else if (itemType === 'function_call_output') {
+                const output = item.output || '';
+                const preview = output.substring(0, 60).replace(/\n/g, ' ');
+                return renderItemCollapsible('tool', `Function Result [${index + 1}]`, preview, output);
+            }
+            const json = JSON.stringify(item, null, 2);
+            return renderItemCollapsible('tool', `${itemType} [${index + 1}]`, itemType, json);
+        }
+
+        function renderOpenAIResponsesOutputItem(item, index) {
+            const itemType = item.type || 'unknown';
+            if (itemType === 'message') {
+                const content = item.content || [];
+                let html = '';
+                for (const part of content) {
+                    if (part.type === 'output_text') {
+                        const preview = (part.text || '').substring(0, 60).replace(/\n/g, ' ');
+                        html += renderItemCollapsible('assistant', `Text`, preview, part.text || '');
+                    } else {
+                        html += `<div class="json-view">${escapeHtml(JSON.stringify(part, null, 2))}</div>`;
+                    }
+                }
+                return html || `<div class="json-view">${escapeHtml(JSON.stringify(item, null, 2))}</div>`;
+            } else if (itemType === 'function_call') {
+                const name = item.name || '?';
+                const args = item.arguments || '{}';
+                let prettyArgs;
+                try { prettyArgs = JSON.stringify(JSON.parse(args), null, 2); }
+                catch { prettyArgs = args; }
+                const needsExpand = prettyArgs.length > 500;
+                return `
+                    <div class="item-collapsible">
+                        <div class="item-header">
+                            <span class="item-toggle">▶</span>
+                            <span class="item-title tool">Function Call: ${name}</span>
+                            <span class="item-preview">${item.call_id || ''}</span>
+                        </div>
+                        <div class="item-content">
+                            <div class="tool-content">${escapeHtml(prettyArgs)}</div>
+                            ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+                        </div>
+                    </div>
+                `;
+            }
+            return `<div class="json-view">${escapeHtml(JSON.stringify(item, null, 2))}</div>`;
+        }
+
+        function renderOpenAITool(tool, index) {
+            const fn = tool.function || tool;
+            const name = fn.name || `tool_${index}`;
+            const desc = fn.description || '';
+            const preview = desc ? desc.substring(0, 60).replace(/\n/g, ' ') : '';
+            const schemaJson = fn.parameters ? JSON.stringify(fn.parameters, null, 2) : '';
+            const needsExpand = schemaJson.length > 500;
+
+            return `
+                <div class="item-collapsible">
+                    <div class="item-header">
+                        <span class="item-toggle">▶</span>
+                        <span class="item-title tool">${name}</span>
+                        <span class="item-preview">${escapeHtml(preview)}...</span>
+                    </div>
+                    <div class="item-content">
+                        ${desc ? `<div class="message-content">${escapeHtml(desc)}</div>` : ''}
+                        ${schemaJson ? `
+                            <div style="margin-top: 0.5rem; font-size: 0.75rem; color: #888;">Parameters Schema:</div>
+                            <div class="json-view">${escapeHtml(schemaJson)}</div>
+                            ${needsExpand ? '<button class="expand-btn">Expand</button>' : ''}
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        // ---------------------------------------------------------------
+        // Shared detail panel event handler setup
+        // ---------------------------------------------------------------
+
+        function attachDetailHandlers(content) {
             // Add click handlers for collapsibles
             content.querySelectorAll('.collapsible-header').forEach(header => {
                 header.addEventListener('click', () => {
@@ -871,7 +1231,7 @@
                     toggle.textContent = collapsible.classList.contains('open') ? '▼' : '▶';
                 });
             });
-            
+
             // Add click handlers for item collapsibles
             content.querySelectorAll('.item-header').forEach(header => {
                 header.addEventListener('click', () => {
@@ -881,7 +1241,7 @@
                     toggle.textContent = item.classList.contains('open') ? '▼' : '▶';
                 });
             });
-            
+
             // Add click handlers for expand buttons
             content.querySelectorAll('.expand-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
@@ -893,7 +1253,7 @@
                     }
                 });
             });
-            
+
             // Add click handlers for expand all / collapse all buttons
             content.querySelectorAll('.expand-all-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
@@ -906,7 +1266,7 @@
                     });
                 });
             });
-            
+
             content.querySelectorAll('.collapse-all-btn-action').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -1215,6 +1575,7 @@
         });
         
         document.getElementById('search').addEventListener('input', renderTable);
+        document.getElementById('provider-filter').addEventListener('change', renderTable);
         document.getElementById('model-filter').addEventListener('change', renderTable);
         
         // Auto-refresh every 5 seconds
