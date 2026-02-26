@@ -678,7 +678,7 @@ def proxy(path):
         response_headers = {
             key: value
             for key, value in resp.headers.items()
-            if key.lower() not in ["transfer-encoding", "connection", "keep-alive", "content-length"]
+            if key.lower() not in ["transfer-encoding", "connection", "keep-alive", "content-length", "content-encoding"]
         }
 
         # For streaming responses, we need to handle differently
